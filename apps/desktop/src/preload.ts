@@ -106,6 +106,13 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 contextBridge.exposeInMainWorld("desktopBridge", {
   plugins: {
     list: () => ipcRenderer.invoke("desktop:plugins:list"),
+    onChanged: (listener) => {
+      const handle = () => listener();
+      ipcRenderer.on(IpcChannels.PLUGINS_CHANGED_CHANNEL, handle);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.PLUGINS_CHANGED_CHANNEL, handle);
+      };
+    },
     setEnabled: (input) => ipcRenderer.invoke("desktop:plugins:set-enabled", input),
     reload: (input) => ipcRenderer.invoke("desktop:plugins:reload", input),
     invoke: (input) => ipcRenderer.invoke("desktop:plugins:invoke", input),

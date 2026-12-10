@@ -1115,6 +1115,7 @@ export interface DesktopBridge {
   /** Local desktop plugins belong to the desktop host, independently of remote servers. */
   plugins?: {
     readonly list: () => Promise<PluginSnapshot>;
+    readonly onChanged?: (listener: () => void) => () => void;
     readonly setEnabled: (input: PluginSetEnabledInput) => Promise<PluginSnapshot>;
     readonly reload: (input?: PluginReloadInput) => Promise<PluginSnapshot>;
     readonly invoke: (input: PluginInvokeInput) => Promise<PluginInvokeResult>;

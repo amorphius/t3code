@@ -1,5 +1,5 @@
 import type { DesktopBridge, PluginSnapshot } from "@t3tools/contracts";
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { pluginSharedState } from "./features";
 
 interface DesktopPluginState {
@@ -10,12 +10,22 @@ interface DesktopPluginState {
 const state = pluginSharedState("desktop-plugin-management", () => ({
   value: { snapshot: null, error: null, pending: null } as DesktopPluginState,
   listeners: new Set<() => void>(),
-  initialized: false,
+  stopWatching: undefined as (() => void) | undefined,
+  requestedSnapshot: null as symbol | null,
 }));
 const subscribe = (listener: () => void) => {
   state.listeners.add(listener);
+  if (state.listeners.size === 1) {
+    state.stopWatching = window.desktopBridge?.plugins?.onChanged?.(readSnapshot);
+    void readSnapshot();
+  }
   return () => {
     state.listeners.delete(listener);
+    if (state.listeners.size === 0) {
+      state.stopWatching?.();
+      state.stopWatching = undefined;
+      state.requestedSnapshot = null;
+    }
   };
 };
 const publish = (value: DesktopPluginState) => {
@@ -23,24 +33,45 @@ const publish = (value: DesktopPluginState) => {
   for (const listener of state.listeners) listener();
 };
 
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function readSnapshot() {
+  const bridge = window.desktopBridge?.plugins;
+  if (!bridge) return;
+  const request = Symbol();
+  state.requestedSnapshot = request;
+  if (state.value.pending !== null) return;
+  try {
+    const snapshot = await bridge.list();
+    if (state.requestedSnapshot === request) {
+      publish({ ...state.value, snapshot, error: state.value.snapshot ? state.value.error : null });
+    }
+  } catch (error) {
+    if (state.requestedSnapshot === request && !state.value.snapshot) {
+      publish({ ...state.value, error: errorMessage(error) });
+    }
+  }
+}
+
 async function update(
   id: string,
   run: (bridge: NonNullable<DesktopBridge["plugins"]>) => Promise<PluginSnapshot>,
 ) {
   const bridge = window.desktopBridge?.plugins;
   if (!bridge || state.value.pending !== null) return;
+  state.requestedSnapshot = null;
   publish({ ...state.value, pending: id, error: null });
   try {
     const snapshot = await run(bridge);
-    state.initialized = true;
     publish({ snapshot, pending: null, error: null });
   } catch (error) {
     publish({
       ...state.value,
       pending: null,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     });
   }
+  if (state.requestedSnapshot !== null) await readSnapshot();
 }
 
 export const reloadDesktopPlugins = (id?: string) =>
@@ -56,9 +87,5 @@ export function useDesktopPlugins() {
     () => state.value,
   );
   const available = window.desktopBridge?.plugins !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the first plugin snapshot from the desktop bridge when one is available
-  useEffect(() => {
-    if (available && !state.initialized) void update("refresh", (bridge) => bridge.list());
-  }, [available]);
   return { ...value, available };
 }

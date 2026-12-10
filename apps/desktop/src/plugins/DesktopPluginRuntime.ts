@@ -9,9 +9,11 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import {
   PluginManifest,
   type PluginSnapshot,
@@ -96,6 +98,7 @@ export class DesktopPluginRuntime extends Context.Service<
   {
     readonly start: Effect.Effect<void>;
     readonly list: Effect.Effect<PluginSnapshot>;
+    readonly watchChanges: Stream.Stream<void>;
     readonly reload: (
       input?: PluginReloadInput,
     ) => Effect.Effect<PluginSnapshot, DesktopPluginError>;
@@ -208,6 +211,7 @@ const make = Effect.gen(function* () {
   const cache = NodePath.join(environment.stateDir, "desktop-plugin-generations");
   const enabledFile = NodePath.join(environment.stateDir, "desktop-plugins-enabled.json");
   const lock = yield* Semaphore.make(1);
+  const watchChanges = yield* PubSub.sliding<void>(1);
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const enabled = new Map<string, boolean>();
   const generations = new Map<string, Generation>();
@@ -580,7 +584,9 @@ const make = Effect.gen(function* () {
           while (dirty) {
             if (stopping) break;
             dirty = false;
-            await runPromise(reload());
+            await runPromise(
+              reload().pipe(Effect.andThen(PubSub.publish(watchChanges, undefined))),
+            );
           }
         } catch (cause) {
           await runPromise(Effect.logError("Desktop plugin reload failed", { cause }));
@@ -612,6 +618,7 @@ const make = Effect.gen(function* () {
   );
   return DesktopPluginRuntime.of({
     start,
+    watchChanges: Stream.fromPubSub(watchChanges),
     // Only renderer management requests restore builtin disables. Bootstrap and watcher
     // reloads use the passive snapshot above, so saved disables cannot prevent a window.
     list: lock.withPermits(1)(
