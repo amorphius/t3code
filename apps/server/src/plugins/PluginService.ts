@@ -274,6 +274,8 @@ const make = Effect.gen(function* () {
   const root = NodePath.join(config.stateDir, "plugins");
   const cache = NodePath.join(config.stateDir, "plugin-generations");
   const statePath = NodePath.join(config.stateDir, "plugins-state.json");
+  // One server owns a T3 home at a time, so generations found at startup were left by a crash.
+  yield* attempt(() => NodeFSP.rm(cache, { recursive: true, force: true })).pipe(Effect.ignore);
   yield* attempt(async () => {
     await NodeFSP.mkdir(root, { recursive: true });
     await NodeFSP.mkdir(cache, { recursive: true });

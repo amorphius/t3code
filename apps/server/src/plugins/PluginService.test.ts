@@ -53,3 +53,16 @@ it.effect("discovers plugins beside a directory whose name is not a plugin id", 
     );
   }).pipe(Effect.provide(configLayer)),
 );
+
+it.effect("removes the generation folders a crashed server left behind", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const leftover = path.join(stateDir, "plugin-generations", `${manifest.id}-1765391000001`);
+    yield* fs.makeDirectory(leftover, { recursive: true });
+    yield* fs.writeFileString(path.join(leftover, "plugin.json"), JSON.stringify(manifest));
+    yield* PluginService.PluginService.pipe(Effect.provide(pluginServiceLayer));
+    assert.isFalse(yield* fs.exists(leftover));
+  }).pipe(Effect.provide(configLayer)),
+);
