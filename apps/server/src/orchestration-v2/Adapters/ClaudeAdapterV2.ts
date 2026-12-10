@@ -1,4 +1,4 @@
-import { builtinServiceLayer } from "../../plugins/PluginKernel.ts";
+import { builtinServiceLayer, isBuiltinDisabledError } from "../../plugins/PluginKernel.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -1507,6 +1507,15 @@ export const layerQueryRunner: Layer.Layer<
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
+    // Port discovery belongs to t3.preview; the CLI still starts while it is disabled.
+    const trackAgent = () => {
+      try {
+        return portDiscovery.trackAgent();
+      } catch (error) {
+        if (isBuiltinDisabledError(error, "t3.preview")) return () => undefined;
+        throw error;
+      }
+    };
     const processRunner = yield* ProcessRunner.make();
     const readProcessTable = processRunner
       .run({ command: "ps", args: ["-A", "-o", "pid=,ppid=,pgid=,lstart="], timeout: "5 seconds" })
@@ -1656,7 +1665,7 @@ export const layerQueryRunner: Layer.Layer<
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
         // A spawn that fails emits only "error".
-        const releaseAgent = portDiscovery.trackAgent();
+        const releaseAgent = trackAgent();
         child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
         processExited = child.exitCode !== null || child.signalCode != null;

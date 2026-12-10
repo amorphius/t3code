@@ -1875,8 +1875,15 @@ export const layerAppServerClientFactory: Layer.Layer<
           ),
         );
         // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
-        yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
-          Effect.sync(release),
+        // Port discovery belongs to t3.preview; the app-server still starts while it is disabled.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => portDiscovery.trackAgent()),
+          (release) => Effect.sync(release),
+        ).pipe(
+          Effect.catchCauseIf(
+            (cause) => isBuiltinDisabledCause(cause, "t3.preview"),
+            () => Effect.void,
+          ),
         );
         const protocolLogger = makeCodexAppServerProtocolLogger({
           nativeEventLogger,

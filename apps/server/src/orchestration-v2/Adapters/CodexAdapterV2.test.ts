@@ -64,6 +64,7 @@ import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { builtinServiceLayer, layerWithEnabled } from "@t3tools/shared/pluginKernel";
 
 import packageJson from "../../../package.json" with { type: "json" };
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1110,19 +1111,9 @@ describe("CodexAdapterV2 process exit", () => {
     ),
   );
 
-  it.effect("counts the app-server as a running agent until its session closes", () => {
-    let runningAgents = 0;
-    const factoryLayer = CodexAdapterV2.layerAppServerClientFactory.pipe(
-      Layer.provide(
-        Layer.mock(PortScanner.PortDiscovery)({
-          trackAgent: () => {
-            runningAgents += 1;
-            return () => {
-              runningAgents -= 1;
-            };
-          },
-        }),
-      ),
+  const idleAppServerFactory = (portDiscovery: Layer.Layer<PortScanner.PortDiscovery>) =>
+    CodexAdapterV2.layerAppServerClientFactory.pipe(
+      Layer.provide(portDiscovery),
       Layer.provide(
         Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
           native: undefined,
@@ -1152,23 +1143,53 @@ describe("CodexAdapterV2 process exit", () => {
         ),
       ),
     );
+  const openIdleAppServer = Effect.gen(function* () {
+    const factory = yield* CodexAdapterV2.CodexAppServerClientFactory;
+    return yield* factory.open({
+      instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+      threadId: ThreadId.make("thread-codex-agent"),
+      providerSessionId: ProviderSessionId.make("session-codex-agent"),
+      runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      settings: DEFAULT_CODEX_SETTINGS,
+      environment: {},
+    });
+  });
+
+  it.effect("counts the app-server as a running agent until its session closes", () => {
+    let runningAgents = 0;
     return Effect.gen(function* () {
-      const factory = yield* CodexAdapterV2.CodexAppServerClientFactory;
       yield* Effect.scoped(
-        factory
-          .open({
-            instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-            threadId: ThreadId.make("thread-codex-agent"),
-            providerSessionId: ProviderSessionId.make("session-codex-agent"),
-            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-            settings: DEFAULT_CODEX_SETTINGS,
-            environment: {},
-          })
-          .pipe(Effect.tap(() => Effect.sync(() => assert.equal(runningAgents, 1)))),
+        openIdleAppServer.pipe(Effect.tap(() => Effect.sync(() => assert.equal(runningAgents, 1)))),
       );
       assert.equal(runningAgents, 0);
-    }).pipe(Effect.provide(factoryLayer));
+    }).pipe(
+      Effect.provide(
+        idleAppServerFactory(
+          Layer.mock(PortScanner.PortDiscovery)({
+            trackAgent: () => {
+              runningAgents += 1;
+              return () => {
+                runningAgents -= 1;
+              };
+            },
+          }),
+        ),
+      ),
+    );
   });
+
+  it.effect("opens the app-server while the plugin that owns port discovery is disabled", () =>
+    Effect.scoped(openIdleAppServer).pipe(
+      Effect.provide(
+        idleAppServerFactory(
+          // The kernel's facade for a disabled builtin throws when a member is read.
+          builtinServiceLayer("t3.preview")(PortScanner.PortDiscovery, Effect.never).pipe(
+            Layer.provide(layerWithEnabled({ "t3.preview": false })),
+          ),
+        ),
+      ),
+    ),
+  );
 });
 
 describe("CodexAdapterV2 session initialize", () => {

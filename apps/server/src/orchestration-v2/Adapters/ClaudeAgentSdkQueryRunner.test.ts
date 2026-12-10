@@ -23,6 +23,7 @@ import { vi } from "vite-plus/test";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { builtinServiceLayer, layerWithEnabled } from "@t3tools/shared/pluginKernel";
 import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -1075,4 +1076,30 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.equal(runningAgents, 0);
     }).pipe(Effect.provide(runner));
   });
+
+  it.effect("starts the CLI while the plugin that owns port discovery is disabled", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli("cat > /dev/null");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
+      );
+      const session = yield* openFakeCli(cli);
+      yield* session.close;
+    }).pipe(
+      Effect.provide(
+        layerQueryRunner.pipe(
+          Layer.provide(
+            // The kernel's facade for a disabled builtin throws when a member is read.
+            builtinServiceLayer("t3.preview")(PortScanner.PortDiscovery, Effect.never).pipe(
+              Layer.provide(layerWithEnabled({ "t3.preview": false })),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 });
