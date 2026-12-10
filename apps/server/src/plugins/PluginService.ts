@@ -904,6 +904,11 @@ const make = Effect.gen(function* () {
     for (const folder of folders) {
       if (!folder.isDirectory() || folder.isSymbolicLink()) continue;
       const directory = NodePath.join(root, folder.name);
+      // PluginError validates its id, so a name outside the PluginId pattern would throw below.
+      if (!isPluginId(folder.name)) {
+        yield* Effect.logWarning("Plugin directory name is not a valid plugin id", { directory });
+        continue;
+      }
       const result = yield* Effect.gen(function* () {
         const text = yield* attempt(
           async () =>
@@ -936,17 +941,15 @@ const make = Effect.gen(function* () {
           nextStatuses.set(folder.name, { ...previous, error: result.failure.message });
           seen.add(folder.name);
         } else if (!input.id || input.id === folder.name) {
-          if (isPluginId(folder.name)) {
-            seen.add(folder.name);
-            nextStatuses.set(folder.name, {
-              manifest: { id: folder.name, name: folder.name, version: "invalid", apiVersion: 1 },
-              source: "local",
-              enabled: false,
-              status: "error",
-              revision: 0,
-              error: result.failure.message,
-            });
-          }
+          seen.add(folder.name);
+          nextStatuses.set(folder.name, {
+            manifest: { id: folder.name, name: folder.name, version: "invalid", apiVersion: 1 },
+            source: "local",
+            enabled: false,
+            status: "error",
+            revision: 0,
+            error: result.failure.message,
+          });
         }
         yield* Effect.logWarning("Plugin manifest could not be loaded", {
           directory,
