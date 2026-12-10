@@ -254,7 +254,7 @@ const make = Effect.gen(function* () {
     return { revision, plugins: [...plugins.values()] } satisfies PluginSnapshot;
   });
   const reloadUnlocked = Effect.fn("DesktopPluginRuntime.reloadUnlocked")(function* (
-    _input: PluginReloadInput = {},
+    input: PluginReloadInput = {},
   ) {
     if (stopping)
       return yield* new DesktopPluginError({ message: "Desktop plugins are stopping." });
@@ -262,11 +262,11 @@ const make = Effect.gen(function* () {
     const seen = new Set<string>();
     const directories = yield* attempt(() => NodeFSP.readdir(root, { withFileTypes: true }));
     for (const entry of directories
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory() && (input.id === undefined || entry.name === input.id))
       .sort((a, b) => a.name.localeCompare(b.name))) {
-      const directory = NodePath.join(root, entry.name);
-      seen.add(entry.name);
-      let id = entry.name;
+      const id = entry.name;
+      const directory = NodePath.join(root, id);
+      seen.add(id);
       let discoveredManifest: PluginManifest | undefined;
       let candidateDirectory: string | undefined;
       let candidateScope: Scope.Closeable | undefined;
@@ -281,7 +281,6 @@ const make = Effect.gen(function* () {
           ).toString("utf8"),
         );
         let manifest = yield* decodeDesktopManifest(raw);
-        discoveredManifest = manifest;
         if (!manifest.entries?.desktop) {
           const previous = generations.get(id);
           if (previous) {
@@ -291,12 +290,11 @@ const make = Effect.gen(function* () {
           statuses.delete(id);
           return;
         }
-        id = manifest.id;
-        if (id !== entry.name || id.startsWith("t3."))
+        if (manifest.id !== id || id.startsWith("t3."))
           throw new DesktopPluginError({
             message: "Desktop extension id must match its directory and cannot use t3.*.",
           });
-        seen.add(id);
+        discoveredManifest = manifest;
         const active = enabled.get(id) === true;
         if (!active) {
           const previous = generations.get(id);
@@ -540,15 +538,28 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    for (const [id, generation] of generations)
-      if (!seen.has(id)) {
+    for (const id of input.id === undefined ? statuses.keys() : [input.id]) {
+      if (seen.has(id)) continue;
+      statuses.delete(id);
+      const generation = generations.get(id);
+      if (generation) {
         generations.delete(id);
-        statuses.delete(id);
         yield* retire(generation);
       }
+    }
     return yield* list;
   });
-  const reload = (input?: PluginReloadInput) => lock.withPermits(1)(reloadUnlocked(input));
+  const reload = (input?: PluginReloadInput) =>
+    lock.withPermits(1)(
+      reloadUnlocked(input).pipe(
+        Effect.filterOrFail(
+          (snapshot) =>
+            input?.id === undefined ||
+            snapshot.plugins.some((plugin) => plugin.manifest.id === input.id),
+          () => new DesktopPluginError({ message: "Plugin was not found." }),
+        ),
+      ),
+    );
   const start = Effect.gen(function* () {
     if (started) return;
     started = true;
