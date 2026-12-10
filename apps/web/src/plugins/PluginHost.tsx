@@ -105,6 +105,12 @@ export function usePluginClientStatuses(environmentId: EnvironmentId | null) {
 
 type ActiveGeneration = { dispose: () => void; revision: number };
 
+function defaultPluginActivation(entry: unknown) {
+  if (entry === null || typeof entry !== "object" || !("activate" in entry)) return entry;
+  const { activate } = entry;
+  return typeof activate === "function" ? activate.bind(entry) : undefined;
+}
+
 function isFeatureComponent(value: unknown): value is React.ComponentType<never> {
   if (typeof value === "function") return true;
   if (value === null || typeof value !== "object" || !("$$typeof" in value)) return false;
@@ -299,9 +305,11 @@ export function createClientPluginRuntime(environmentId: EnvironmentId, httpBase
       }
       if (loaded === null || typeof loaded !== "object") throw new Error("Invalid plugin module.");
       const exports = loaded as Record<string, unknown>;
-      const activate = exports.activate ?? exports.default;
+      const activate = exports.activate ?? defaultPluginActivation(exports.default);
       if (typeof activate !== "function")
-        throw new Error("A web plugin must export activate(host) or default(host).");
+        throw new Error(
+          "A web plugin must export a named activate function, a default function, or a default object with an activate method.",
+        );
       const sdk: ClientPluginSdk = {
         React,
         Effect,
